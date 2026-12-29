@@ -1,0 +1,39 @@
+name: build
+on:
+  push:
+    branches: ['build-*']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Unduh project
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${GITHUB_REF_NAME/build-/src-}" -R "$GITHUB_REPOSITORY" -p project.zip -O /tmp/project.zip
+          unzip -q /tmp/project.zip -d /tmp/src
+          SPEC=$(find /tmp/src -name pubspec.yaml -not -path '*/.*' -not -path '*/build/*' | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
+          test -n "$SPEC" || { echo "pubspec.yaml tidak ada"; exit 1; }
+          mv "$(dirname "$SPEC")" "$RUNNER_TEMP/app"
+          echo "APP_DIR=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: cd "$APP_DIR" && { test -d android || flutter create --platforms=android .; }
+      - run: chmod +x "$APP_DIR/android/gradlew" 2>/dev/null || true
+      - name: Pastikan versi Gradle & AGP kompatibel
+        run: python3 .github/kyyz_fix_gradle.py
+      - run: cd "$APP_DIR" && flutter pub get
+      - run: cd "$APP_DIR" && flutter build apk --release --target-platform android-arm64
+      - run: cp "$APP_DIR/build/app/outputs/flutter-apk/app-release.apk" "$RUNNER_TEMP/hasil.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: ${{ runner.temp }}/hasil.apk
+          retention-days: 1
